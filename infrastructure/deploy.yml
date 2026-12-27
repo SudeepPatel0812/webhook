@@ -78,7 +78,7 @@
         COMPOSE_FILE: "{{ release }}/infrastructure/infrastructure.yaml:{{ release }}/infrastructure/server.yaml"
       block:
         - name: Postgres and Kafka are started
-          command: docker compose up -d db kafka
+          command: docker compose up -d --quiet-pull db kafka
           register: up
           changed_when: "'Started' in up.stderr"
 
@@ -92,7 +92,7 @@
 
         - name: Database migrations are applied
           command: >-
-            docker run --rm --network webhook_default -v {{ release }}/migrations:/m migrate/migrate:v4.18.1
+            docker run --rm --quiet --network webhook_default -v {{ release }}/migrations:/m migrate/migrate:v4.18.1
             -path /m -database postgres://postgres:postgres@db:5432/postgres?sslmode=disable up
           register: migrate
           changed_when: "'/u ' in migrate.stderr"
@@ -108,7 +108,7 @@
           changed_when: "'Created topic' in topics.stdout"
 
         - name: Webhook and Grafana are built and started
-          command: docker compose up -d --build webhook grafana
+          command: docker compose up -d --quiet-pull --build webhook grafana
           register: up
           changed_when: "'Started' in up.stderr"
 
