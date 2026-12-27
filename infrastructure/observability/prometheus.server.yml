@@ -1,0 +1,9 @@
+# Used by server.yaml, where the webhook service runs as a container too.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: webhook-service
+    static_configs:
+      - targets: ["webhook:8081"]

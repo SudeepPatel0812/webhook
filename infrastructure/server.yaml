@@ -1,0 +1,46 @@
+# Home server overrides, applied on top of infrastructure.yaml by deploy.yml.
+# Published ports listen on localhost only, because Grafana has no login and the
+# API has no auth. Tailscale Serve is what makes them reachable.
+services:
+  webhook:
+    build: ..
+    restart: unless-stopped
+    environment:
+      PORT: "8081"
+      DATABASE_URL: postgres://postgres:postgres@db:5432/postgres?sslmode=disable
+      KAFKA_BROKERS: kafka:29092
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4318
+    ports: ["127.0.0.1:8081:8081"]
+    depends_on: [db, kafka, tempo]
+
+  db:
+    image: postgres:18
+    restart: unless-stopped
+    ports: !reset []
+    volumes: ["db-data:/var/lib/postgresql"]
+
+  kafka:
+    restart: unless-stopped
+    ports: !reset []
+
+  kafka-ui:
+    ports: !reset []
+
+  prometheus:
+    restart: unless-stopped
+    ports: !override ["127.0.0.1:9090:9090"]
+    volumes:
+      - ./observability/prometheus.server.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+
+  tempo:
+    restart: unless-stopped
+    ports: !reset []
+
+  grafana:
+    restart: unless-stopped
+    ports: !override ["127.0.0.1:3000:3000"]
+
+volumes:
+  db-data:
+  prometheus-data:

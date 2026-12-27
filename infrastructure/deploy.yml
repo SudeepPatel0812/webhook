@@ -1,0 +1,131 @@
+# Deploys the last commit to the home server. Run from the repo root:
+#   ansible-playbook -i ubuntu-home-server, -u <ubuntu-user> -K infrastructure/deploy.yml
+- name: Deploy webhook and Grafana
+  hosts: all
+  become: true
+  vars:
+    repo: "{{ playbook_dir }}/.."
+    commit: "{{ lookup('pipe', 'git -C ' ~ (repo | quote) ~ ' rev-parse --short HEAD') }}"
+    # One folder per commit. The mounted config paths change with it, so Compose
+    # recreates Prometheus, Tempo and Grafana with the new config by itself.
+    release: "/opt/webhook/{{ commit }}"
+
+  tasks:
+    # --- Prepare the machine ---
+    - name: Check for Docker Compose
+      command: docker compose version
+      register: compose
+      changed_when: false
+      failed_when: false
+
+    - name: Docker is installed
+      apt:
+        name: [docker.io, docker-compose-v2, docker-buildx]
+        update_cache: true
+      when: compose.rc != 0
+
+    - name: Docker is running and starts on boot
+      systemd_service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Folder for sleep settings exists
+      file:
+        path: /etc/systemd/logind.conf.d
+        state: directory
+        mode: "0755"
+
+    - name: Closing the lid does nothing
+      copy:
+        dest: /etc/systemd/logind.conf.d/lid.conf
+        content: |
+          [Login]
+          HandleLidSwitch=ignore
+          HandleLidSwitchExternalPower=ignore
+        mode: "0644"
+      notify: Reload logind
+
+    - name: Sleep is disabled
+      systemd_service:
+        name: "{{ item }}"
+        masked: true
+      loop: [sleep.target, suspend.target, hibernate.target, hybrid-sleep.target]
+
+    # --- Copy the code ---
+    - name: Pack the last commit on this PC
+      command:
+        argv: [git, -C, "{{ repo }}", -c, core.autocrlf=false, archive, -o, "/tmp/webhook-{{ commit }}.tar.gz", HEAD]
+      delegate_to: localhost
+      become: false
+      changed_when: false
+
+    - name: Release folder exists
+      file:
+        path: "{{ release }}"
+        state: directory
+        mode: "0755"
+
+    - name: Code is on the server
+      unarchive:
+        src: "/tmp/webhook-{{ commit }}.tar.gz"
+        dest: "{{ release }}"
+
+    # --- Start everything ---
+    - name: Start the stack
+      environment:
+        COMPOSE_PROJECT_NAME: webhook
+        COMPOSE_FILE: "{{ release }}/infrastructure/infrastructure.yaml:{{ release }}/infrastructure/server.yaml"
+      block:
+        - name: Postgres and Kafka are started
+          command: docker compose up -d db kafka
+          register: up
+          changed_when: "'Started' in up.stderr"
+
+        - name: Postgres accepts connections
+          command: docker compose exec -T db pg_isready -h localhost -U postgres
+          register: pg
+          until: pg.rc == 0
+          retries: 30
+          delay: 2
+          changed_when: false
+
+        - name: Database migrations are applied
+          command: >-
+            docker run --rm --network webhook_default -v {{ release }}/migrations:/m migrate/migrate:v4.18.1
+            -path /m -database postgres://postgres:postgres@db:5432/postgres?sslmode=disable up
+          register: migrate
+          changed_when: "'/u ' in migrate.stderr"
+
+        - name: Kafka topics exist
+          command: bash infrastructure/scripts/create_topics.sh
+          args:
+            chdir: "{{ release }}"
+          register: topics
+          until: topics.rc == 0
+          retries: 5
+          delay: 5
+          changed_when: "'Created topic' in topics.stdout"
+
+        - name: Webhook and Grafana are built and started
+          command: docker compose up -d --build webhook grafana
+          register: up
+          changed_when: "'Started' in up.stderr"
+
+    - name: Webhook is ready
+      uri:
+        url: http://localhost:8081/ready
+      register: ready
+      until: ready.status == 200
+      retries: 30
+      delay: 2
+
+    # --- Private access from your own devices ---
+    - name: Ports are shared on the tailnet
+      command: "tailscale serve --bg --tcp={{ item }} tcp://localhost:{{ item }}"
+      loop: [3000, 9090, 8081]
+      changed_when: false
+
+  handlers:
+    - name: Reload logind
+      command: systemctl kill -s HUP systemd-logind
