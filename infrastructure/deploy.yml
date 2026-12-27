@@ -75,6 +75,8 @@
     - name: Start the stack
       environment:
         COMPOSE_PROJECT_NAME: webhook
+        # Build metadata has a timestamp, which would restart webhook on every run.
+        BUILDX_NO_DEFAULT_ATTESTATIONS: "1"
         COMPOSE_FILE: "{{ release }}/infrastructure/infrastructure.yaml:{{ release }}/infrastructure/server.yaml"
       block:
         - name: Postgres and Kafka are started

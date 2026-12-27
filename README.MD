@@ -107,6 +107,21 @@ curl localhost:8080/ready    # readiness — 503 if Postgres is unreachable
 
 ---
 
+## Deploying to the home server
+
+[`infrastructure/deploy.yml`](infrastructure/deploy.yml) installs Docker, copies the
+last commit, applies migrations and starts everything. Safe to re-run. Uncommitted
+changes are not deployed. The server needs Ubuntu 22.04+, SSH and Tailscale.
+
+```bash
+ansible-playbook -i ubuntu-home-server, -u <ubuntu-user> -K infrastructure/deploy.yml
+```
+
+Ports are shared on the tailnet only. Do not expose them publicly: Grafana has no
+login and the API has no authentication.
+
+---
+
 ## Observability
 
 The compose file also starts Prometheus, Tempo and Grafana.
